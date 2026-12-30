@@ -1,0 +1,69 @@
+Memory Post — 使用素材・第三者ライセンス / Third-party notices
+
+このHTMLに含まれる第三者のライブラリとフォントには、それぞれの
+ライセンスが適用されます。ライセンスは以下の配布物に同梱しています。
+
+1. Mediabunny 1.66.8
+Copyright (c) 2026-present, Vanilagy and contributors
+License: Mozilla Public License 2.0 (MPL-2.0)
+ライセンス全文: licenses/Mediabunny-MPL-2.0.txt
+上流プロジェクト: https://github.com/Vanilagy/mediabunny
+バージョン: https://github.com/Vanilagy/mediabunny/tree/v1.66.8
+対応するソースコード（固定コミット）:
+https://github.com/Vanilagy/mediabunny/tree/4a470008c6ec73c0ae614d7446e84374f78770ac
+完全な上流ソースのダウンロード:
+https://codeload.github.com/Vanilagy/mediabunny/tar.gz/4a470008c6ec73c0ae614d7446e84374f78770ac
+npm配布パッケージ（src/ およびライセンスを含む）:
+third-party/mediabunny-1.66.8.tgz
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz
+
+HTML内の圧縮済みライブラリは、公式npmパッケージ収録の
+dist/bundles/mediabunny.min.cjs とバイト単位で一致し、改変はありません。
+SHA-256: 444d8b97aae51b9c702b3eba5506ac45b2aee96bc41d9e76525e7fb957bcb65d
+MPL-2.0の対象コードはMPL-2.0に従って利用、改変、再配布できます。
+本ツール独自のコードを一律にMPL-2.0で許諾するものではありません。
+
+2. 埋め込みフォント（すべて SIL Open Font License 1.1）
+7つのWOFF2ファイルを、必要文字のサブセットとしてHTML内に同梱しています。
+元の著作権表示は以下および同梱のライセンスファイルに記載しています。
+各フォントの変更・再配布にはOFL-1.1が適用されます。フォント単体の販売は不可。
+フォントを利用して生成した動画にOFL-1.1を適用する必要はありません。
+
+・Montserrat Bold（v9.000）
+Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat)
+Copyright 2024 The Montserrat.Git Project Authors (https://github.com/JulietaUla/Montserrat.git)
+licenses/Montserrat-OFL-1.1.txt
+・Inter Regular / Bold（v4.001）
+Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+licenses/Inter-OFL-1.1.txt
+・Bodoni Moda Bold Italic（v2.005）
+Copyright 2020 The Bodoni Moda Project Authors (https://github.com/indestructible-type/Bodoni)
+licenses/Bodoni-Moda-OFL-1.1.txt
+・Noto Sans CJK JP Regular / Bold（v2.004）
+© 2014-2021 Adobe (http://www.adobe.com/).
+https://github.com/notofonts/noto-cjk/tree/main/Sans
+licenses/Noto-Sans-CJK-JP-OFL-1.1.txt
+・Noto Serif CJK JP Regular（v2.003）
+© 2017-2024 Adobe (http://www.adobe.com/).
+https://github.com/notofonts/noto-cjk/tree/Serif2.003/Serif
+licenses/Noto-Serif-CJK-JP-OFL-1.1.txt
+
+OFL公式文書: https://openfontlicense.org/
+HTML内にフォントはデータURLとして完結しており、外部フォント配信サービスは使用しません。
+
+3. 仮素材・サムネイル
+サンプルの5枚はAIで生成した架空の女性3人の思い出写真で、実在の人物の
+写真ではありません。制作時にChatGPTで生成した画像を制作者が提供しました。
+デザイン選択用の3枚のサムネイルは本ツールの画面から生成したものです。プログラムやフォントの
+ライセンスが仮素材の再配布許諾を与えるものではありません。
+仮素材の権利は各権利者に帰属し、第三者への再利用許諾は別途確認が必要です。
+利用者が選択した写真は配布ファイルに含まれず、各利用者が必要な権利を確認して使用してください。
+
+4. Memory Post 独自コード
+制作: 日々と猫となにか（AIを活用した個人開発）
+プログラムは index.html 内で閲覧できます。ソース公開は、第三者に
+あらゆる改変・再配布を許諾することと同義ではありません。
+本ツール独自コード・デザインについて別の利用許諾を設定する場合は、
+制作者が公開時に決定してください。第三者ライセンスの権利は制限しません。
+
