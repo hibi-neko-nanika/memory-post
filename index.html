@@ -648,7 +648,7 @@ body:not(.capture) .wa-choice .design-name{flex-wrap:wrap}
 </div><a href="#preview" class="design-preview-link">↑ プレビューを見る</a></fieldset>
 <section id="library"><div class="section-head"><h2 id="count">写真</h2><small id="total"></small></div><div class="drop" id="drop">ここに写真をドラッグ＆ドロップして追加<div class="buttons"><label class="buttonlike action-primary">まとめて入れ替え<input id="choose" type="file" accept="image/*" multiple></label><label class="buttonlike">写真を追加<input id="add" type="file" accept="image/*" multiple></label><button id="sample" type="button">仮素材に戻す</button></div></div><input type="file" id="replace" accept="image/*" hidden><div class="photo-list" id="photoList"></div><p class="muted">行のドラッグ、↑↓で並べ替え。写真は切り取らず、縦横比を保って表示します。</p></section>
 <section id="settings"><h2>年号とメッセージ</h2><div class="fields"><label class="field">新年の年号<input id="year" type="number" value="2027" min="1001" max="9999"></label><label class="field">相手の名前（任意）<input id="recipient" spellcheck="false" autocomplete="off" autocorrect="off" placeholder="〇〇さんへ" maxlength="30"></label><div class="field full"><label for="message">メッセージ</label><textarea id="message" spellcheck="false" autocomplete="off" autocorrect="off" rows="2" maxlength="64" aria-describedby="messageLimit messageCount">今年もよろしくお願いします</textarea><div class="message-meta"><span id="messageLimit">最大64文字（改行を含む）</span><span id="messageCount">13 / 64文字</span></div></div></div></section>
-<section class="export"><button class="action-primary" id="exportBtn">MP4を書き出す</button><progress id="progress" hidden max="1" value="0"></progress><button id="cancel" hidden>中止する</button><div id="status" role="status" aria-live="polite"></div><p class="muted">1080×1920・30fps・H.264・音声なし。書き出しは最新版のデスクトップ Chrome / Edge 推奨。写真、文字、動画はブラウザーのメモリ内だけで処理し、外部通信を禁止しています。</p></section>
+<section class="export"><button class="action-primary" id="exportBtn">MP4を書き出す</button><progress id="progress" hidden max="1" value="0"></progress><button id="cancel" hidden>中止する</button><div id="status" role="status" aria-live="polite"></div><p class="muted">1080×1920・30fps・H.264・音声なし。書き出しは最新版の Chrome / Edge 推奨。iPhone・iPadでは最新版のSafariをお試しください（実機未検証）。アプリ内ブラウザーではなくSafariで開き、書き出したMP4は「ファイル」アプリのダウンロードをご確認ください。端末によって書き出せない場合があります。処理が止まる場合は中止し、必要に応じてページを再読み込みして、PCでお試しください。写真、文字、動画はブラウザーのメモリ内だけで処理し、外部通信を禁止しています。</p></section>
 <section class="usage-notice" aria-labelledby="usage-heading">
 <h2 id="usage-heading">ご利用にあたって</h2>
 <p>本ツールは「日々と猫となにか」がAIを活用して制作した、個人開発の無料ツールです。</p>
@@ -2758,6 +2758,7 @@ function selectedDuration(n,settings){
  return settings.design==='MODERN'?ModernEngine.duration(Math.max(2,Math.min(10,n)),settings):getDuration(n,settings);
 }
 function drawSelectedFrame(ctx,t,photos,settings){
+ ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
  if(settings.design==='WA MODERN')WaEngine.drawFrame(ctx,t,photos,settings);
  else if(settings.design==='BLOOM')BloomEngine.drawFrame(ctx,t,photos,settings);
  else if(settings.design==='EDITORIAL')EditorialEngine.drawFrame(ctx,t,photos,settings);
@@ -2798,10 +2799,11 @@ function makePhoto(src,name,isSample=false){
  return new Promise((resolve,reject)=>{
   const im=new Image();
   im.onerror=()=>reject(Error(name+' を読み込めませんでした。JPEG・PNG・WebPなどを使用してください。'));
-  im.onload=()=>{
+  im.onload=async()=>{
+    try{if(im.decode)await im.decode()}catch{}
     // Keep the whole original frame; downscale only very large images locally. Never upload.
     const max=2160,k=Math.min(1,max/Math.max(im.naturalWidth,im.naturalHeight));
-    let p=im;if(k<1){const c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);p=c}
+    let p=im;if(k<1){const c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);const dc=c.getContext('2d');dc.imageSmoothingEnabled=true;dc.imageSmoothingQuality='high';dc.drawImage(im,0,0,c.width,c.height);p=c}
     resolve({image:p,width:p.width,height:p.height,src,name,isSample})
   };im.src=src;
  })
@@ -2875,44 +2877,841 @@ $('designBloom').onchange=()=>{if($('designBloom').checked)setDesign('BLOOM')};
 $('designWa').onchange=()=>{if($('designWa').checked)setDesign('WA MODERN')};
 
 function lock(on){exporting=on;document.querySelectorAll('#designPicker input,#settings input,#settings textarea,#library input,#library button,#play,#replay,#seek').forEach(el=>el.disabled=on);$('cancel').hidden=!on;updateList()}
-async function encodeMp4(download=true){
- if(exporting||photos.length<2)return;pause();
- if(typeof VideoEncoder==='undefined'||typeof Mediabunny==='undefined'){showStatus('MP4書き出しはパソコンの最新版 Chrome または Edge で開いてください。',true);return}
- // More headroom for the sudden jump from flat graphics to full-size photos.
- // Keep H.264 and the same 1080p/30fps output; negotiate supported bitrates.
- cancelExport=false;lock(true);await allFontReady;
- const base={codec:'avc1.420034',width:W,height:H,framerate:FPS,latencyMode:'quality',bitrateMode:'variable',hardwareAcceleration:'no-preference'};
- let opts=null;
- for(const bitrate of [8000000,6000000,3500000]){
-   try{const candidate={...base,bitrate};if((await VideoEncoder.isConfigSupported(candidate)).supported){opts=candidate;break}}catch{}
- }
- if(!opts){showStatus('このブラウザーではH.264の動画生成が利用できません。最新版 Chrome / Edge をお試しください。',true);lock(false);return}
- if(cancelExport){showStatus('キャンセルしました');lock(false);return}$('exportBtn').textContent='書き出し中…';$('progress').hidden=false;$('progress').value=0;
- const snapshot=photos.slice(),config={...settings},dur=duration(),frames=Math.round(dur*FPS);
- const capture=document.createElement('canvas');capture.width=W;capture.height=H;const cx=capture.getContext('2d',{alpha:false});
- const {Output,Mp4OutputFormat,BufferTarget,CanvasSource}=Mediabunny;let result;
- let output;
- try{
-  const target=new BufferTarget();output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target});
-  // The A/B test showed 8 Mbps was sufficient; frequent keyframes alone
-  // did not fix the loss and can spend extra bits on repeated full images.
-  // Retain the existing 2 s keyframe cadence for compatibility and efficiency.
-  const source=new CanvasSource(capture,{codec:'avc',bitrate:opts.bitrate,fullCodecString:opts.codec,keyFrameInterval:2,latencyMode:opts.latencyMode,bitrateMode:opts.bitrateMode,hardwareAcceleration:opts.hardwareAcceleration});
-  output.addVideoTrack(source,{frameRate:FPS});await output.start();
-  for(let f=0;f<frames;f++){
-    if(cancelExport)throw Error('キャンセルしました');
-    drawSelectedFrame(cx,f/FPS,snapshot,config);await source.add(f/FPS,1/FPS);
-    if(f%6===0){$('progress').value=f/frames;showStatus('MP4を端末内で生成中… '+Math.floor(100*f/frames)+'%');await new Promise(r=>setTimeout(r,0))}
+// Compare native-pixel luminance patches strictly inside the actual rendered photo.
+function mpPhotoTiming(design,n){
+ if(design==='WA MODERN')return [2.60,n<=3?3.0:n<=5?2.65:n<=7?2.36:2.12];
+ if(design==='BLOOM')return [2.25,n<=3?2.95:n<=5?2.65:n<=7?2.32:2.1];
+ if(design==='EDITORIAL')return [2.3,n<=3?2.65:n<=6?2.21:1.68];
+ if(design==='MODERN')return [2.4,n<=3?2.9:n<=6?2.38:1.86];
+ return [2.6,slotTime(n)];
+}
+function mpPhotoRects(cx,t,snapshot,config,index){
+ let best=null,area=0;const native=cx.drawImage,target=snapshot[index].image;
+ cx.drawImage=function(im,...a){
+   if(im===target){
+     let x,y,w,h;
+     if(a.length===2){[x,y]=a;w=im.width;h=im.height}
+     else if(a.length===4){[x,y,w,h]=a}
+     else if(a.length===8){[x,y,w,h]=a.slice(4)}
+     if(Number.isFinite(w)&&Number.isFinite(h)&&w>0&&h>0){
+       const m=this.getTransform(),px=m.a*(x+w/2)+m.c*(y+h/2)+m.e,py=m.b*(x+w/2)+m.d*(y+h/2)+m.f;
+       // Avoid the image edge, borders and any slight rotation of the card.
+       const ww=Math.hypot(m.a,m.b)*w*.78,hh=Math.hypot(m.c,m.d)*h*.78;
+       let l=Math.max(0,Math.ceil(px-ww/2)),r=Math.min(W,Math.floor(px+ww/2)),top=Math.max(0,Math.ceil(py-hh/2)),bot=Math.min(H,Math.floor(py+hh/2));
+       if((r-l)*(bot-top)>area){area=(r-l)*(bot-top);best={x:l,y:top,w:r-l,h:bot-top,drawW:Math.round(ww/.78),drawH:Math.round(hh/.78)}}
+     }
+   }
+   return native.call(this,im,...a);
+ };
+ try{drawSelectedFrame(cx,t,snapshot,config)}finally{cx.drawImage=native}
+ return best;
+}
+function mpPatches(r){
+ const w=Math.max(1,Math.min(240,Math.floor(r.w*.70))),h=Math.max(1,Math.min(240,Math.floor(r.h*.70)));
+ const along=r.w>=r.h,spots=[.22,.50,.78];
+ return spots.map(q=>({x:Math.round(r.x+(r.w-w)*(along?q:.5)),y:Math.round(r.y+(r.h-h)*(along?.5:q)),w,h}));
+}
+function mpLumaBatch(canvas,rects,scratch){
+ const width=rects.reduce((n,r)=>n+r.w,0),height=Math.max(...rects.map(r=>r.h));
+ if(scratch.width!==width)scratch.width=width;if(scratch.height!==height)scratch.height=height;
+ const cc=scratch.getContext('2d',{willReadFrequently:true});
+ let offset=0;for(const r of rects){cc.drawImage(canvas,r.x,r.y,r.w,r.h,offset,0,r.w,r.h);offset+=r.w}
+ const d=cc.getImageData(0,0,width,height).data;offset=0;
+ return rects.map(r=>{const out=new Uint8Array(r.w*r.h);let j=0;
+  for(let y=0;y<r.h;y++){let i=(y*width+offset)*4;for(let x=0;x<r.w;x++,i+=4)out[j++]=Math.round(.2126*d[i]+.7152*d[i+1]+.0722*d[i+2])}
+  offset+=r.w;return out;});
+}
+function mpProbePlan(capture,snapshot,config){
+ const cx=capture.getContext('2d',{alpha:false}),scratch=document.createElement('canvas'),out=[];
+ const [intro,slot]=mpPhotoTiming(config.design,snapshot.length);
+ for(let i=0;i<snapshot.length;i++){
+  const start=intro+i*slot,selected=new Set();
+  const offsets=[.34,.52,.71,.42,.63,.76].map(x=>Math.round((start+Math.max(.58,Math.min(slot-.37,slot*x)))*FPS));
+  for(let frame of offsets){
+   if(selected.has(frame))continue;
+   const r=mpPhotoRects(cx,frame/FPS,snapshot,config,i);
+   if(!r||r.w<6||r.h<6)continue;
+   selected.add(frame);
+   let patches=mpPatches(r),lumas=mpLumaBatch(capture,patches,scratch);
+   out.push({frame,photo:i+1,drawW:r.drawW,drawH:r.drawH,patches:patches.map((rect,j)=>({rect,luma:lumas[j]}))});
+   if(selected.size>=3)break;
   }
-  await output.finalize();const blob=new Blob([target.buffer],{type:'video/mp4'});result=blob;
-  $('progress').value=1;
-  if(download){let url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=config.year+'_newyear_'+config.design.toLowerCase()+'.mp4';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
-  showStatus('書き出し完了：'+(blob.size/1024/1024).toFixed(1)+' MB（1080×1920／30fps・設定 '+(opts.bitrate/1000000)+' Mbps）'+(opts.bitrate<=3500000?' ※端末の対応上、従来の画質設定になっています。':''));
- }catch(e){try{if(output?.state!=='finalized')await output?.cancel()}catch{}showStatus(e.message,true)}finally{$('progress').hidden=true;$('exportBtn').textContent='MP4を書き出す';lock(false)}
+  if(selected.size<2)throw Error('写真'+(i+1)+'の画質確認用フレームを確保できませんでした。');
+ }
+ scratch.width=scratch.height=1;
+ return out.sort((a,b)=>a.frame-b.frame);
+}
+function mpPatchMetrics(a,b,w,h){
+ let mse=0,ref=0,dec=0,grad=0,n=0;
+ for(let i=0;i<a.length;i++){let z=a[i]-b[i];mse+=z*z}
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  let i=y*w+x;
+  if(x+2<w){let v=a[i+2]-a[i],q=b[i+2]-b[i];ref+=Math.abs(v);dec+=Math.abs(q);grad+=Math.abs(v-q);n++}
+  if(y+2<h){let v=a[i+2*w]-a[i],q=b[i+2*w]-b[i];ref+=Math.abs(v);dec+=Math.abs(q);grad+=Math.abs(v-q);n++}
+ }
+ const psnr=10*Math.log10(255*255/Math.max(.00001,mse/a.length));
+ return {psnr,texture:ref/Math.max(1,n),sharpness:ref>0?dec/ref:1,gradError:grad/Math.max(1,n)};
+}
+function mpMetrics(probe,can,scratch){
+ const pixels=mpLumaBatch(can,probe.patches.map(p=>p.rect),scratch);
+ return probe.patches.map(({rect,luma},i)=>mpPatchMetrics(luma,pixels[i],rect.w,rect.h));
+}
+function mpPhotoVerdict(metrics){
+ // Sampling only interior patches, don't mistake uniform source imagery for blur.
+ // Flag strong pixel error or detail loss in textured regions.
+ return metrics.every(m=>m.psnr>=29 && !(m.texture>=4 && m.sharpness<.75 && m.psnr<38 && !(m.sharpness>=.74 && m.psnr>=36.5)));
+}
+async function mpVerifyBlob(blob,plan,onProgress=()=>{}){
+ const {Input,BlobSource,MP4,CanvasSink}=Mediabunny;
+ const input=new Input({source:new BlobSource(blob),formats:[MP4]}),scratch=document.createElement('canvas');
+ let rows=[];
+ try{
+  const track=await input.getPrimaryVideoTrack();
+  if(!track)throw Error('MP4の映像トラックを読み込めません。');
+  const width=await track.getDisplayWidth(),height=await track.getDisplayHeight();
+  if(width!==W||height!==H)throw Error('書き出し解像度が異なります。');
+  const sink=new CanvasSink(track,{width:W,height:H,fit:'fill',poolSize:1,decoderOptions:{hardwareAcceleration:'no-preference'}});
+  let i=0;
+  for await(const sample of sink.canvasesAtTimestamps(plan.map(p=>p.frame/FPS+.008))){
+   if(cancelExport)throw Error('キャンセルしました');
+   const p=plan[i++];
+   if(!sample||Math.abs(sample.timestamp-p.frame/FPS)>.010)throw Error('映像の確認時刻が一致しません。');
+   const metrics=mpMetrics(p,sample.canvas,scratch),pass=mpPhotoVerdict(metrics);
+   rows.push({photo:p.photo,frame:p.frame,drawW:p.drawW,drawH:p.drawH,psnr:Math.min(...metrics.map(m=>m.psnr)),sharpness:Math.min(...metrics.map(m=>m.sharpness)),pass,metrics});
+   onProgress(i,plan.length);
+  }
+  if(rows.length!==plan.length)throw Error('全写真の画質確認が完了しませんでした。');
+  return {pass:rows.every(r=>r.pass),rows,width,height};
+ }finally{input.dispose();scratch.width=scratch.height=1}
+}
+
+// MP4 must pass a local, per-photo verification before automatic download.
+// Compression settings are hints; a supported configuration is not proof of output quality.
+let mpLastExportCheck=null;
+// In-memory per-export quality check; no network or user data logging.
+let mpExportAttempt=null;
+function mpExportNum(n,d=1){return typeof n==='number'&&Number.isFinite(n)?Number(n.toFixed(d)):null}
+function mpExportEnum(v,allowed){return allowed.includes(v)?v:null}
+function mpExportError(e){
+ const name=mpExportEnum(e?.name,['AbortError','NotSupportedError','QuotaExceededError','OperationError','InvalidStateError','EncodingError','DataError','SecurityError','TypeError','RangeError']);
+ if(name)return name;
+ const text=String(e?.message||''); // classify known failure types, never retain message contents.
+ if(text.includes('タイムアウト'))return 'timeout';
+ if(text.includes('AVC設定'))return 'avc-config-mismatch';
+ if(text.includes('独立キーフレーム'))return 'segment-idr-missing';
+ if(text.includes('区間フレーム')||text.includes('フレーム数または時刻'))return 'frame-timeline-mismatch';
+ if(text.includes('確認時刻'))return 'timestamp-mismatch';
+ if(text.includes('解像度'))return 'resolution-mismatch';
+ if(text.includes('画質低下'))return 'quality-rejected';
+ if(text.includes('利用できません'))return 'unsupported-setting';
+ if(text.includes('キャンセル'))return 'cancelled';
+ if(text.includes('確認用フレーム'))return 'probe-missing';
+ if(text.includes('画質確認が完了'))return 'probe-incomplete';
+ return 'other-error';
+}
+function mpExportSetting(x){
+ return {codec:mpExportEnum(x.codec||'avc1.420034',['avc1.420034','avc1.64002A']),bitrate:mpExportNum(x.bitrate,0),quantizer:mpExportNum(x.quantizer,0),bitrateMode:x.quantizer!=null?'quantizer':mpExportEnum(x.mode||'variable',['variable','constant','quantizer']),hardwarePreference:mpExportEnum(x.hardwareAcceleration,['prefer-hardware','prefer-software','no-preference']),latencyMode:'quality',contentHint:'detail',width:W,height:H,fps:FPS,lowBitrate:mpExportNum(x.lowBitrate,0),resetSegments:!!x.resetSegments,adaptive:!!x.adaptive,keyFrameIntervalSeconds:x.keyInterval===4?4:2,keyStrategy:mpExportEnum(x.keyStrategy||'original',['original','early','dual'])};
+}
+function mpExportConfig(c){
+ return {codec:typeof c.codec==='string'&&/^avc[13]\.[a-fA-F0-9]{6}$/.test(c.codec)?c.codec:null,width:mpExportNum(c.width,0),height:mpExportNum(c.height,0),bitrate:mpExportNum(c.bitrate,0),bitrateMode:mpExportEnum(c.bitrateMode,['variable','constant','quantizer']),hardwarePreference:mpExportEnum(c.hardwareAcceleration,['prefer-hardware','prefer-software','no-preference']),framerate:mpExportNum(c.framerate),latencyMode:mpExportEnum(c.latencyMode,['quality','realtime']),contentHint:mpExportEnum(c.contentHint,['detail','motion','text',''])};
+}
+function mpExportRecord(report){
+ if(!mpExportAttempt)return;
+ const a=mpExportAttempt;
+ a.decoder=mpExportEnum(report.decoder,['webcodecs','video-element']);a.outcome=report.pass?'passed':'quality-rejected';
+ a.failedPhotoNumbers=[...new Set(report.rows.filter(r=>!r.pass).map(r=>r.photo))];
+ // Native-pixel luminance scores only; no image bytes or patches.
+ a.quality=report.rows.map(row=>({photoNumber:row.photo,frame:row.frame,displayedWidth:row.drawW,displayedHeight:row.drawH,psnr:mpExportNum(row.psnr,3),sharpness:mpExportNum(row.sharpness,4),passed:!!row.pass,patchScores:row.metrics.map(m=>({psnr:mpExportNum(m.psnr,3),sharpness:mpExportNum(m.sharpness,4),texture:mpExportNum(m.texture,4),gradientError:mpExportNum(m.gradError,4),passed:mpPhotoVerdict([m])}))}));
+}
+// Choose the device's supported route without asking the user to select an encoder.
+// Explicit hardware preference is attempted first; avoid low-rate software trials on devices
+// where hardware preference is unsupported. At most three encodes, all quality-gated.
+async function mpEncoderCandidates(){
+ const common={codec:'avc1.420034',width:W,height:H,framerate:FPS,latencyMode:'quality',contentHint:'detail',avc:{format:'avc'}};
+ const cbr={bitrate:10000000,lowBitrate:6000000,mode:'constant',keyStrategy:'dual',keyInterval:4,resetSegments:true};
+ const vbr={bitrate:12000000,lowBitrate:6000000,mode:'variable',keyStrategy:'dual',keyInterval:4,resetSegments:true};
+ const full={bitrate:16000000,mode:'variable',keyStrategy:'original'};
+ const qp={quantizer:20,keyStrategy:'original'};
+ async function supported(base,hardwareAcceleration){
+  const x={...base,hardwareAcceleration,codec:common.codec};
+  try{
+   const complete={...common,hardwareAcceleration,bitrateMode:x.quantizer!=null?'quantizer':x.mode||'variable',...(x.quantizer!=null?{}:{bitrate:x.bitrate})};
+   if(!(await VideoEncoder.isConfigSupported(complete)).supported)return null;
+   if(x.lowBitrate&&!(await VideoEncoder.isConfigSupported({...complete,bitrate:x.lowBitrate})).supported)return null;
+   return x;
+  }catch{return null}
+ }
+ const out=[];
+ function add(x){if(x&&out.length<3&&!out.some(a=>JSON.stringify(a)===JSON.stringify(x)))out.push(x)}
+ const hc=await supported(cbr,'prefer-hardware'),hv=await supported(vbr,'prefer-hardware'),sw=await supported(full,'prefer-software');
+ if(hc||hv){add({...hc||hv,adaptive:true});add(sw);if(!sw)add(await supported(full,'no-preference'))}
+ else if(sw){add(sw)} // known-robust encoding route on software-only devices
+ else{add(await supported(cbr,'no-preference'));add(await supported(vbr,'no-preference'))}
+ if(out.some(x=>x.adaptive))return out;
+ if(out.length<3&&sw)add(await supported(qp,'prefer-software'));
+ if(out.length<3)add(await supported(full,'no-preference'));
+ // If only the automatic route is usable, try a segmented variable-rate alternative as well.
+ if(out.length<3&&!sw)add(await supported(vbr,'no-preference'));
+ return out;
+}
+
+// The original renderers are unchanged. Skip redraw only for explicitly time-invariant poses.
+// Always submit every frame and its original timestamp (including keyframes), never VFR.
+function mpStaticKey(frame,config,n,duration){
+ const t=frame/FPS,[intro,slot]=mpPhotoTiming(config.design,n),end=intro+n*slot;
+ // Four end posters are fully settled during the final 1.95 seconds; POP is excluded.
+ if(config.design!=='POP'&&t>=duration-1.95)return 'ending';
+ if(t<intro||t>=end)return null;
+ const i=Math.min(n-1,Math.floor((t-intro)/slot)),u=t-intro-i*slot;
+ const d=config.design;
+ if(d==='WA MODERN'&&u>=.55&&u<=slot-.55)return 'photo'+i;
+ if(d==='EDITORIAL'&&u>=.73&&u<=slot-.04)return 'photo'+i;
+ if(d==='BLOOM'&&u>=1.05&&u<=slot-.56)return 'photo'+i;
+ if(d==='POP'&&u>=1.05&&u<=slot-.60)return 'photo'+i;
+ return null;
+}
+// Prefer refreshing the encoded reference shortly before the first quality observation.
+function mpKeyPlan(config,n,plan,strategy){
+ const [intro,slot]=mpPhotoTiming(config.design,n);
+ const frames=new Set(),byPhoto=[];
+ for(let i=1;i<=n;i++){
+  const q=plan.find(p=>p.photo===i);if(!q)continue;
+  const start=Math.ceil((intro+(i-1)*slot)*FPS);
+  const early=Math.max(start+4,q.frame-9);
+  const request=strategy==='original'?[q.frame]:strategy==='dual'?[early,q.frame]:[early];
+  request.forEach(f=>frames.add(f));byPhoto.push({photoNumber:i,slotStartFrame:start,firstProbeFrame:q.frame,requestedFrames:request});
+ }
+ return {frames,byPhoto};
+}
+function mpPacketSummary(packets,keyPlan,plan){
+ const all=packets.slice().sort((a,b)=>a.frame-b.frame),keyframes=all.filter(p=>p.key).map(p=>({frame:p.frame,bytes:p.bytes}));
+ return {actualKeyframes:keyframes,requestedKeyframeChecks:keyPlan.byPhoto.map(q=>({...q,requests:q.requestedFrames.map(f=>({frame:f,honored:keyframes.some(k=>k.frame===f),nextActualKeyframe:keyframes.find(k=>k.frame>=f)?.frame??null}))})),
+ probePackets:plan.map(q=>{const p=all.find(x=>x.frame===q.frame),previous=keyframes.filter(x=>x.frame<=q.frame).at(-1);return {photoNumber:q.photo,frame:q.frame,isKey:p?.key??null,bytes:p?.bytes??null,priorKeyframe:previous?.frame??null,priorKeyframeBytes:previous?.bytes??null,bytesPrecedingTenFrames:all.filter(x=>x.frame>q.frame-10&&x.frame<=q.frame).reduce((s,x)=>s+(x.bytes||0),0)}})};
+}
+// Semantic refresh points only outside the photo section. The original photo key requests stay intact.
+function mpGraphicKeyFrames(config,n,frames){
+ const [intro,slot]=mpPhotoTiming(config.design,n),end=intro+n*slot,d=config.design;
+ const offsets=d==='WA MODERN'?[3.15,6.44,6.96,7.95]:
+  d==='MODERN'?[2.30,5.02,6.95]:
+  d==='EDITORIAL'?[2.78,5.54,7.35]:
+  d==='BLOOM'?[3.25,6.25,7.15]:
+  [1.38+READING_EXTRA,4.42+READING_EXTRA,5.85+READING_EXTRA,6.22+READING_EXTRA,messageEnd(glyphCount(config.message||''))+READING_EXTRA];
+ // Ceil (rather than floor) ensures the refresh lands on the completed reveal.
+ // Merge near-duplicates to avoid wasting a burst of adjacent IDR frames.
+ const arr=[...new Set(offsets.map(v=>Math.ceil((end+v)*FPS)).filter(f=>f>=Math.ceil(end*FPS)&&f<frames))].sort((a,b)=>a-b);
+ const keys=[];for(const f of arr)if(!keys.length||f-keys.at(-1)>=12)keys.push(f);
+ return keys;
+}
+// Full-frame inspection across the entire timeline, with dense sampling around transitions.
+// Compare luma reconstruction and spatial/color inconsistency within genuinely flat source tiles.
+function mpMotionMetrics(ref,dec,w,h){
+ const tile=12,groups=new Map(),flats=[];let mse=0,count=0;
+ for(let y=0;y<h;y+=tile)for(let x=0;x<w;x+=tile){
+  let rmin=255,gmin=255,bmin=255,rmax=0,gmax=0,bmax=0;
+  let ar=0,ag=0,ab=0,sr=0,sg=0,sb=0,ss=0,k=0;
+  for(let yy=y;yy<Math.min(h,y+tile);yy+=2)for(let xx=x;xx<Math.min(w,x+tile);xx+=2){
+   const i=(yy*w+xx)*4,R=ref[i],G=ref[i+1],B=ref[i+2],dr=dec[i]-R,dg=dec[i+1]-G,db=dec[i+2]-B;
+   const dy=.2126*dr+.7152*dg+.0722*db;mse+=dy*dy;count++;
+   rmin=Math.min(rmin,R);rmax=Math.max(rmax,R);gmin=Math.min(gmin,G);gmax=Math.max(gmax,G);bmin=Math.min(bmin,B);bmax=Math.max(bmax,B);
+   ar+=R;ag+=G;ab+=B;sr+=dr;sg+=dg;sb+=db;ss+=dr*dr+dg*dg+db*db;k++;
+  }
+  if(k>=25&&Math.max(rmax-rmin,gmax-gmin,bmax-bmin)<=6){
+   // A three-pixel source guard band excludes normal anti-aliasing/chroma bleed around true edges.
+   let flatGuard=true;const rr=ar/k,gg=ag/k,bb=ab/k;
+   outer:for(let yy=Math.max(0,y-3);yy<Math.min(h,y+tile+3);yy+=2)for(let xx=Math.max(0,x-3);xx<Math.min(w,x+tile+3);xx+=2){
+    const j=(yy*w+xx)*4;if(Math.max(Math.abs(ref[j]-rr),Math.abs(ref[j+1]-gg),Math.abs(ref[j+2]-bb))>6){flatGuard=false;break outer}
+   }
+   if(!flatGuard)continue;
+   const mr=sr/k,mg=sg/k,mb=sb/k,noise=Math.sqrt(Math.max(0,(ss/k-mr*mr-mg*mg-mb*mb)/3));
+   const group=(Math.round(ar/k/8)<<12)|(Math.round(ag/k/8)<<6)|Math.round(ab/k/8);
+   const f={mr,mg,mb,noise,group,x:x/tile,y:y/tile};flats.push(f);let g=groups.get(group);if(!g){g=[];groups.set(group,g)}g.push(f);
+  }
+ }
+ const med=a=>{a.sort((x,y)=>x-y);return a[Math.floor(a.length/2)]};
+ let bad=0,severe=0,maxNoise=0,maxShift=0;const flagged=new Map(),cols=Math.ceil(w/tile);
+ for(const g of groups.values()){
+  const center=g.length>=4?[med(g.map(x=>x.mr)),med(g.map(x=>x.mg)),med(g.map(x=>x.mb))]:null;
+  for(const f of g){
+   const shift=center?Math.max(Math.abs(f.mr-center[0]),Math.abs(f.mg-center[1]),Math.abs(f.mb-center[2])):0;
+   maxNoise=Math.max(maxNoise,f.noise);maxShift=Math.max(maxShift,shift);
+   if(f.noise>=5||shift>=9)bad++;
+   if(shift>=7||(f.noise>=5&&shift>=4))flagged.set(f.y*cols+f.x,{strong:shift>=7||f.noise>=8,group:f.group});
+   if((f.noise>=8&&shift>=4)||shift>=15||f.noise>=11)severe++;
+  }
+ }
+ const psnr=10*Math.log10(255*255/Math.max(.00001,mse/count));
+ // Flat-area artifacts are evaluated by prevalence and severity, not the whole-frame mean alone.
+ // The original native photo checks and boundary checks remain separately mandatory.
+ // A cluster of spatially uneven flat-color tiles distinguishes block artifacts from
+ // isolated edge errors or widespread but mild chroma resampling.
+ let maxCluster=0,maxStrong=0;
+ if(flagged.size)for(const f of flats){let n=0,st=0;
+  for(let dy=0;dy<4;dy++)for(let dx=0;dx<4;dx++){const q=f.x+dx<cols?flagged.get((f.y+dy)*cols+f.x+dx):null;if(q&&q.group===f.group){n++;if(q.strong)st++}}
+  if(n>maxCluster){maxCluster=n;maxStrong=st}else if(n===maxCluster)maxStrong=Math.max(maxStrong,st);
+ }
+ const flatPass=!(maxCluster>=5&&maxStrong>=2)&&!(bad>=Math.max(8,Math.ceil(flats.length*.25))&&maxShift>=8);
+ return {psnr,flatTiles:flats.length,bad,severe,maxNoise,maxShift,maxCluster,maxStrong,pass:psnr>=25.5&&flatPass};
+}
+function mpScaleOnlySuspect(m){
+ return !m.pass&&m.psnr<25.5&&m.bad===0&&m.severe===0&&m.maxCluster===0&&m.maxShift<7;
+}
+async function mpFullMotionCheck(blob,capture,snapshot,config,onProgress=()=>{}){
+ const {Input,BlobSource,MP4,CanvasSink}=Mediabunny,w=270,h=480;
+ const t=performance.now(),input=new Input({source:new BlobSource(blob),formats:[MP4]});
+ const frames=Math.round(selectedDuration(snapshot.length,config)*FPS),pointSet=new Set([0,frames-1]);
+ // 10 checks/sec across the complete video, with every frame sampled around all photo changes
+ // and graphic refreshes. This includes the exact 23-second failure window on WA MODERN.
+ for(let f=0;f<frames;f+=3)pointSet.add(f);
+ const [intro0,slot0]=mpPhotoTiming(config.design,snapshot.length),seqEnd=intro0+slot0*snapshot.length;
+ const boundaries=Array.from({length:snapshot.length+1},(_,i)=>Math.round((intro0+i*slot0)*FPS));
+ const graphic=mpGraphicKeyFrames(config,snapshot.length,frames);
+ const mark=(a,b)=>{for(let f=Math.max(0,a);f<=Math.min(frames-1,b);f++)pointSet.add(f)};
+ boundaries.forEach(f=>mark(f-6,f+6));
+ graphic.forEach(f=>mark(f-9,f+9));
+ // Densely inspect the poster reveal and message's arrival in WA MODERN specifically.
+ if(config.design==='WA MODERN'){const a=Math.ceil((seqEnd+3.15+3.70)*FPS),b=Math.ceil((seqEnd+3.15+4.8)*FPS);mark(a,b)}
+ const points=[...pointSet].sort((a,b)=>a-b);
+ let nativeSink=null;const scaleRechecks=[];
+ const ref=document.createElement('canvas');ref.width=w;ref.height=h;
+ const rc=ref.getContext('2d',{alpha:false,willReadFrequently:true}),cx=capture.getContext('2d',{alpha:false});let i=0,raw=null,lastKey=null,minPSNR=Infinity,maxBad=0,maxSevere=0,failCount=0,firstFailed=null,worst=[],runs=[],actualLow=0,maxShift=0,maxNoise=0;
+ const [intro,slot]=mpPhotoTiming(config.design,snapshot.length),end=intro+snapshot.length*slot;
+ const keep=(f,m)=>{
+  minPSNR=Math.min(minPSNR,m.psnr);maxBad=Math.max(maxBad,m.bad);maxSevere=Math.max(maxSevere,m.severe);maxShift=Math.max(maxShift,m.maxShift);maxNoise=Math.max(maxNoise,m.maxNoise);
+  if(!m.pass){
+   failCount++;if(firstFailed===null)firstFailed=f;
+   if(f/FPS<intro||f/FPS>=end)actualLow++;
+   const row={frame:f,time:mpExportNum(f/FPS,3),psnr:mpExportNum(m.psnr,3),flatTiles:m.flatTiles,badTiles:m.bad,severeTiles:m.severe,maxNoise:mpExportNum(m.maxNoise,3),maxShift:mpExportNum(m.maxShift,3),maxCluster:m.maxCluster,maxStrong:m.maxStrong};
+   if(worst.length<24)worst.push(row);else{const idx=worst.reduce((j,x,k)=>x.severeTiles*100+x.badTiles+Math.max(0,25.5-x.psnr)*5<worst[j].severeTiles*100+worst[j].badTiles+Math.max(0,25.5-worst[j].psnr)*5?k:j,0);
+    if(row.severeTiles*100+row.badTiles+Math.max(0,25.5-row.psnr)*5>worst[idx].severeTiles*100+worst[idx].badTiles+Math.max(0,25.5-worst[idx].psnr)*5)worst[idx]=row}
+   const tail=runs.at(-1);if(tail&&f-tail.end<=3)tail.end=f;else if(runs.length<80)runs.push({start:f,end:f});
+  }
+ };
+ try{
+  const track=await input.getPrimaryVideoTrack();if(!track)throw Error('全編の映像を確認できません。');
+  const sink=new CanvasSink(track,{width:w,height:h,fit:'fill',poolSize:1,decoderOptions:{hardwareAcceleration:'no-preference'}});
+  for await(const sample of sink.canvasesAtTimestamps(points.map(f=>f/FPS+.008))){
+   if(cancelExport)throw Error('キャンセルしました');
+   const f=points[i++];if(!sample||Math.abs(sample.timestamp-f/FPS)>.010)throw Error('全編の確認時刻が一致しません。');
+   const key=mpStaticKey(f,config,snapshot.length,frames/FPS);
+   if(key===null||key!==lastKey||!raw){
+    drawSelectedFrame(cx,f/FPS,snapshot,config);rc.drawImage(capture,0,0,w,h);raw=rc.getImageData(0,0,w,h).data;
+   }
+   lastKey=key;
+   rc.drawImage(sample.canvas,0,0,w,h);
+   let m=mpMotionMetrics(raw,rc.getImageData(0,0,w,h).data,w,h);
+   if(mpScaleOnlySuspect(m)){
+    const first=m;
+    try{
+     if(!nativeSink)nativeSink=new CanvasSink(track,{width:W,height:H,fit:'fill',poolSize:1,decoderOptions:{hardwareAcceleration:'no-preference'}});
+     const v=await nativeSink.getCanvas(f/FPS+.008);
+     if(v&&Math.abs(v.timestamp-f/FPS)<=.010){
+      rc.drawImage(v.canvas,0,0,w,h);
+      const sameScale=mpMotionMetrics(raw,rc.getImageData(0,0,w,h).data,w,h);
+      scaleRechecks.push({frame:f,initialPSNR:mpExportNum(first.psnr,3),normalizedPSNR:mpExportNum(sameScale.psnr,3),passed:sameScale.pass});
+      m=sameScale;
+     }
+    }catch(e){if(cancelExport)throw e}
+   }
+   keep(f,m);if(i%15===0||i===points.length){onProgress(i,points.length);await new Promise(r=>setTimeout(r,0))}
+  }
+  if(i!==points.length)throw Error('全編の画質確認が完了しませんでした。');
+  return {passed:failCount===0,checkedFrames:i,totalFrames:frames,failedFrames:failCount,failedNonPhotoFrames:actualLow,firstFailedFrame:firstFailed,firstFailedTime:firstFailed===null?null:mpExportNum(firstFailed/FPS,3),minPSNR:mpExportNum(minPSNR,3),maxBadTiles:maxBad,maxSevereTiles:maxSevere,maxNoise:mpExportNum(maxNoise,3),maxShift:mpExportNum(maxShift,3),worstFrames:worst.sort((a,b)=>a.frame-b.frame),failedRanges:runs,scaleRechecks,ms:mpExportNum(performance.now()-t)};
+ }finally{input.dispose();ref.width=ref.height=1;raw=null}
+}
+
+// A new AVC encoder for each original photo slot. Only the compressed packets are joined.
+// One track, one avcC, absolute timestamps, independent IDR at every splice.
+// Any configuration mismatch or discontinuity rejects the attempt before file creation.
+function mpResetPlan(config,n,frames,opts){
+ const [intro,slot]=mpPhotoTiming(config.design,n),cuts=[0],types=[];
+ for(let i=0;i<=n;i++)cuts.push(Math.round((intro+i*slot)*FPS));
+ cuts.push(frames);
+ return cuts.slice(0,-1).map((a,i)=>({startFrame:a,endFrame:cuts[i+1],photoNumber:i>0&&i<=n?i:null,bitrate:i>0&&i<=n?opts.bitrate:opts.lowBitrate})).filter(q=>q.endFrame>q.startFrame);
+}
+function mpAvcDescription(c){
+ if(!c?.description)return null;
+ const b=c.description instanceof ArrayBuffer?new Uint8Array(c.description):new Uint8Array(c.description.buffer,c.description.byteOffset,c.description.byteLength);
+ return b.length>6&&b[0]===1?new Uint8Array(b):null;
+}
+function mpAvcIdr(data,n){
+ if(!data||!n)return false;
+ let i=0;
+ while(i+n<=data.length){
+  let size=0;for(let j=0;j<n;j++)size=size*256+data[i+j];i+=n;
+  if(size<=0||i+size>data.length)return false;
+  if((data[i]&31)===5)return true;i+=size;
+ }
+ return false;
+}
+async function mpEncodeReset(capture,snapshot,config,plan,opts,onProgress){
+ const {Output,Mp4OutputFormat,BufferTarget,EncodedVideoPacketSource,EncodedPacket}=Mediabunny;
+ const target=new BufferTarget(),output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target}),source=new EncodedVideoPacketSource('avc');
+ const cx=capture.getContext('2d',{alpha:false}),active=mpExportAttempt,dur=selectedDuration(snapshot.length,config),frames=Math.round(dur*FPS),segments=mpResetPlan(config,snapshot.length,frames,opts);
+ const keyPlan=mpKeyPlan(config,snapshot.length,plan,opts.keyStrategy||'early'),keys=keyPlan.frames,graphicKeys=mpGraphicKeyFrames(config,snapshot.length,frames),packets=[];if(active)active.graphicKeyframes=graphicKeys;
+ const overall=performance.now();let drawMs=0,submitMs=0,finalizeMs=0,submitted=0,drawn=0,previousKey=null,packetCount=0,keyCount=0,encoder=null,pending=Promise.resolve(),fault=null,referenceConfig=null,referenceDesc=null,actualConfig=null,cur=null;
+ if(active){active.segments=[];active.spliceCheck={sameAvcConfig:true,descriptionCount:0,allSegmentStartsIdr:true,exactFrameTimeline:false}}
+ function fail(reason){if(!fault)fault=Error(reason)}
+ function closeEncoder(){try{if(encoder&&encoder.state!=='closed')encoder.close()}catch{}encoder=null}
+ function configure(rate){return {codec:opts.codec,width:W,height:H,framerate:FPS,bitrate:rate,bitrateMode:opts.mode||'variable',hardwareAcceleration:opts.hardwareAcceleration,latencyMode:'quality',contentHint:'detail',avc:{format:'avc'}}}
+ function accept(chunk,metadata){
+  if(fault)return;
+  try{
+   const packet=EncodedPacket.fromEncodedChunk(chunk),frame=Math.round(packet.timestamp*FPS),first=cur.count===0,desc=mpAvcDescription(metadata?.decoderConfig);
+   if(first&&(!desc||!metadata?.decoderConfig)){cur.configMatch=false;active.spliceCheck.sameAvcConfig=false;fail('区間先頭のAVC設定を確認できません。');return}
+   if(desc){
+    const dc=metadata.decoderConfig;
+    const configSignature=JSON.stringify([dc.codec,dc.codedWidth,dc.codedHeight,dc.displayAspectWidth??null,dc.displayAspectHeight??null,dc.colorSpace?.primaries??null,dc.colorSpace?.transfer??null,dc.colorSpace?.matrix??null,dc.colorSpace?.fullRange??null]);
+    if(!referenceDesc){referenceDesc=desc;referenceConfig=configSignature;if(active)active.spliceCheck.descriptionCount=1}
+    else if(configSignature!==referenceConfig||desc.length!==referenceDesc.length||desc.some((v,i)=>v!==referenceDesc[i])){cur.configMatch=false;if(active)active.spliceCheck.sameAvcConfig=false;fail('区間のAVC設定が異なるため互換性を保証できません。');return}
+    cur.configMatch=true;cur.decoderCodec=typeof dc.codec==='string'&&/^avc[13]\.[0-9a-fA-F]{6}$/.test(dc.codec)?dc.codec:null;
+   }
+   if(first){
+    cur.firstPacketFrame=frame;cur.firstPacketKey=packet.type==='key';
+    cur.firstPacketIdr=mpAvcIdr(packet.data,(referenceDesc[4]&3)+1);
+    if(frame!==cur.startFrame||!cur.firstPacketKey||!cur.firstPacketIdr){if(active)active.spliceCheck.allSegmentStartsIdr=false;fail('区間先頭の独立キーフレームが確認できません。');return}
+   }
+   if(frame!==cur.startFrame+cur.count||frame>=cur.endFrame){fail('区間フレーム時刻が一致しません。');return}
+   cur.count++;cur.payloadBytes+=packet.byteLength;packetCount++;if(packet.type==='key')keyCount++;
+   packets.push({frame,key:packet.type==='key',bytes:mpExportNum(packet.byteLength,0)});
+   // Only the first decoder metadata is needed: all subsequent descriptions are checked byte-for-byte.
+   const keep=packetCount===1?metadata:undefined;
+   pending=pending.then(()=>source.add(packet,keep)).catch(err=>{if(!fault)fault=err});
+  }catch(err){if(!fault)fault=err}
+ }
+ try{
+  output.addVideoTrack(source,{frameRate:FPS});await output.start();if(active)active.setupMs=mpExportNum(performance.now()-overall);
+  for(const q of segments){
+   if(cancelExport)throw Error('キャンセルしました');if(fault)throw fault;
+   const segStart=performance.now(),cfg=configure(q.bitrate);
+   cur={...q,count:0,payloadBytes:0,firstPacketKey:false,firstPacketIdr:false,configMatch:null,configured:mpExportConfig(cfg)};
+   if(active)active.segments.push(cur);
+   const check=await VideoEncoder.isConfigSupported(cfg);if(!check.supported)throw Error('選択した圧縮設定は利用できません。');
+   encoder=new VideoEncoder({output:accept,error:err=>{if(!fault)fault=err}});
+   encoder.configure(cfg);actualConfig=cfg;cur.setupMs=mpExportNum(performance.now()-segStart);
+   if(active)active.libraryConfig=mpExportConfig(cfg);
+   let lastKey=q.startFrame-10000;
+   for(let f=q.startFrame;f<q.endFrame;f++){
+    if(cancelExport)throw Error('キャンセルしました');if(fault)throw fault;
+    const key=mpStaticKey(f,config,snapshot.length,dur);
+    if(key===null||key!==previousKey){const t=performance.now();drawSelectedFrame(cx,f/FPS,snapshot,config);drawMs+=performance.now()-t;drawn++}previousKey=key;
+    const tick=performance.now();
+    while(encoder.encodeQueueSize>=4){if(cancelExport)throw Error('キャンセルしました');if(fault)throw fault;await new Promise(r=>setTimeout(r,5))}
+    const nonPhoto=q.photoNumber===null,soon=nonPhoto&&graphicKeys.some(k=>k>f&&k-f<=12);
+    const keyFrame=f===q.startFrame||keys.has(f)||(nonPhoto&&graphicKeys.includes(f))||f-lastKey>=(nonPhoto?2:4)*FPS&&!soon;
+    const t0=Math.round(f*1e6/FPS),t1=Math.round((f+1)*1e6/FPS),vf=new VideoFrame(capture,{timestamp:t0,duration:t1-t0});
+    try{encoder.encode(vf,{keyFrame})}finally{vf.close()}
+    if(keyFrame)lastKey=f;submitted++;submitMs+=performance.now()-tick;
+    if(f%12===0){onProgress(f,frames);await new Promise(r=>setTimeout(r,0))}
+   }
+   const flushAt=performance.now();await encoder.flush();await pending;if(fault)throw fault;
+   cur.flushMs=mpExportNum(performance.now()-flushAt);closeEncoder();
+   if(cur.count!==q.endFrame-q.startFrame)throw Error('区間フレーム数が一致しません。');
+   cur.actualPayloadMbps=mpExportNum(cur.payloadBytes*8/((q.endFrame-q.startFrame)/FPS)/1e6,3);cur.targetPayloadBytes=mpExportNum(q.bitrate*(q.endFrame-q.startFrame)/FPS/8,0);cur.payloadToTargetRatio=mpExportNum(cur.payloadBytes/cur.targetPayloadBytes,4);
+   cur.totalMs=mpExportNum(performance.now()-segStart);
+  }
+  if(packetCount!==frames||packets.length!==frames||packets.some((p,i)=>p.frame!==i))throw Error('フレーム数または時刻が一致しません。');
+  if(active){active.spliceCheck.exactFrameTimeline=true;active.targetPayloadBytes=mpExportNum(segments.reduce((sum,q)=>sum+q.bitrate*(q.endFrame-q.startFrame)/FPS/8,0),0);active.payloadBytes=packets.reduce((sum,p)=>sum+(p.bytes||0),0);active.payloadToTargetRatio=mpExportNum(active.payloadBytes/active.targetPayloadBytes,4)}
+  const fin=performance.now();await output.finalize();finalizeMs=performance.now()-fin;
+  return {blob:new Blob([target.buffer],{type:'video/mp4'}),frames,actualConfig,keyCount,packetCount,drawn,encodeMs:performance.now()-overall};
+ }catch(e){closeEncoder();try{await pending}catch{}try{if(output.state!=='finalized')await output.cancel()}catch{}throw e}
+ finally{if(active){active.packetSummary=mpPacketSummary(packets,keyPlan,plan);Object.assign(active,{encodeMs:mpExportNum(performance.now()-overall),drawMs:mpExportNum(drawMs),submitMs:mpExportNum(submitMs),finalizeMs:mpExportNum(finalizeMs),framesSubmitted:submitted,encodedPacketCount:packetCount,drawnFrames:drawn,keyframes:keyCount,plannedFrames:frames})}}
+}
+// Extra boundary guard: read the original frame and decoded frame at either side of each splice.
+// A gross full-frame difference (PSNR below 24 dB) rejects corrupt video; existing photo test remains unchanged.
+async function mpResetBoundaryCheck(blob,capture,snapshot,config,opts,onProgress=()=>{}){
+ const {Input,BlobSource,MP4,CanvasSink}=Mediabunny;
+ const t=performance.now(),input=new Input({source:new BlobSource(blob),formats:[MP4]});
+ const frames=Math.round(selectedDuration(snapshot.length,config)*FPS),cuts=mpResetPlan(config,snapshot.length,frames,opts).slice(1).map(x=>x.startFrame);
+ const points=[...new Set(cuts.flatMap(f=>[f-1,f,f+1]).filter(f=>f>=0&&f<frames))].sort((a,b)=>a-b);
+ const ref=document.createElement('canvas');ref.width=270;ref.height=480;const rc=ref.getContext('2d',{alpha:false,willReadFrequently:true}),cx=capture.getContext('2d',{alpha:false});let i=0,rows=[];
+ try{
+  const track=await input.getPrimaryVideoTrack();if(!track)throw Error('区間の再生確認ができません。');
+  const sink=new CanvasSink(track,{width:270,height:480,fit:'fill',poolSize:1,decoderOptions:{hardwareAcceleration:'no-preference'}});
+  for await(const sample of sink.canvasesAtTimestamps(points.map(f=>f/FPS+.008))){
+   if(cancelExport)throw Error('キャンセルしました');
+   const f=points[i++];if(!sample||Math.abs(sample.timestamp-f/FPS)>.010)throw Error('区間の再生確認時刻が一致しません。');
+   drawSelectedFrame(cx,f/FPS,snapshot,config);rc.drawImage(capture,0,0,270,480);
+   const a=rc.getImageData(0,0,270,480).data;
+   rc.drawImage(sample.canvas,0,0,270,480);const b=rc.getImageData(0,0,270,480).data;
+   let sum=0;for(let j=0;j<a.length;j+=4){const z=.2126*(a[j]-b[j])+.7152*(a[j+1]-b[j+1])+.0722*(a[j+2]-b[j+2]);sum+=z*z}
+   const psnr=10*Math.log10(255*255/Math.max(.00001,sum/(270*480)));
+   rows.push({frame:f,psnr:mpExportNum(psnr,3),passed:psnr>=24});onProgress(i,points.length);
+  }
+  if(i!==points.length)throw Error('区間の再生確認が完了しませんでした。');
+  return {passed:rows.every(x=>x.passed),count:rows.length,rows,ms:mpExportNum(performance.now()-t)};
+ }finally{input.dispose();ref.width=ref.height=1}
+}
+
+// Experimental route: verify independent AVC slices before retaining their packets.
+// No image bytes or text are added to the diagnostics.
+function mpAdaptivePoints(config,n,frames,plan,segments){
+ const set=new Set([0,frames-1]),[intro,slot]=mpPhotoTiming(config.design,n),end=intro+n*slot;
+ for(let f=0;f<frames;f+=3)set.add(f);
+ const mark=(a,b)=>{for(let f=Math.max(0,a);f<=Math.min(frames-1,b);f++)set.add(f)};
+ for(let i=0;i<=n;i++){let f=Math.round((intro+i*slot)*FPS);mark(f-6,f+6)}
+ mpGraphicKeyFrames(config,n,frames).forEach(f=>mark(f-9,f+9));
+ if(config.design==='WA MODERN')mark(Math.ceil((end+6.85)*FPS),Math.ceil((end+7.95)*FPS));
+ // Original samples plus extra seam probes at new structural cuts.
+ for(const q of segments)if(q.startFrame>0)mark(q.startFrame-1,q.startFrame+1);
+ for(const p of plan)set.add(p.frame);
+ return set;
+}
+function mpAdaptiveSegments(config,n,frames,opts){
+ const old=mpResetPlan(config,n,frames,opts),tail=old.pop(),keys=mpGraphicKeyFrames(config,n,frames);
+ const cuts=[tail.startFrame,...[keys[0],keys[2]??keys[1]].filter(f=>f>tail.startFrame+30&&f<frames-30),frames].sort((a,b)=>a-b);
+ for(let i=0;i<cuts.length-1;i++)if(cuts[i+1]>cuts[i])old.push({startFrame:cuts[i],endFrame:cuts[i+1],photoNumber:null,bitrate:i===0?8000000:12000000,graphic:true});
+ return old;
+}
+function mpCodecFingerprint(dc){
+ const desc=mpAvcDescription(dc);if(!desc)return null;
+ return JSON.stringify([dc.codec,dc.codedWidth,dc.codedHeight,dc.displayAspectWidth??null,dc.displayAspectHeight??null,dc.colorSpace?.primaries??null,dc.colorSpace?.transfer??null,dc.colorSpace?.matrix??null,dc.colorSpace?.fullRange??null,Array.from(desc)]);
+}
+async function mpEncodeAdaptive(capture,snapshot,config,plan,opts,onProgress){
+ const {Output,Mp4OutputFormat,BufferTarget,EncodedVideoPacketSource,EncodedPacket}=Mediabunny;
+ const totalStart=performance.now(),n=snapshot.length,dur=selectedDuration(n,config),frames=Math.round(dur*FPS);
+ const segments=mpAdaptiveSegments(config,n,frames,opts),points=mpAdaptivePoints(config,n,frames,plan,segments),graphicKeys=mpGraphicKeyFrames(config,n,frames);
+ const photoMap=new Map(plan.map(p=>[p.frame,p])),keyPlan=mpKeyPlan(config,n,plan,opts.keyStrategy||'dual');
+ const cx=capture.getContext('2d',{alpha:false}),small=document.createElement('canvas');small.width=270;small.height=480;
+ const sc=small.getContext('2d',{alpha:false,willReadFrequently:true}),scratch=document.createElement('canvas');
+ let fingerprint=null,parts=[],verified=0,submittedAll=0,retained=0,allPhoto=[],allMotion=[],allSeams=[],runtime={referenceMs:0,metricMs:0,encodeMs:0,decodeMs:0};
+ const active=mpExportAttempt;
+ active.segmentAdaptive=true;active.graphicKeyframes=graphicKeys;active.segmentChecks=[];
+ const seamSet=new Set(segments.slice(1).flatMap(q=>[q.startFrame-1,q.startFrame,q.startFrame+1]));
+ const status=(q,phase,attempt,local=0)=>{onProgress(Math.min(frames-1,q.startFrame+local),frames);showStatus((attempt>1?'画質を保つため、この区間だけ作り直しています。':'動画を作成しています。')+'（'+(segments.indexOf(q)+1)+'/'+segments.length+'区間） '+phase)};
+ for(const q of segments){
+  let accepted=null;
+  // Preserve successful 10 Mbps photo setting. Only a rejected slice gets higher rate.
+  // Graphics have more headroom; short semantic slices reset the compression reference.
+  const initial=q.graphic?q.bitrate:q.photoNumber?opts.bitrate:opts.lowBitrate;
+  const rates=[{rate:initial,mode:opts.mode||'constant'},{rate:Math.max(12000000,Math.round(initial*1.5)),mode:opts.mode||'constant'},{rate:18000000,mode:'variable'}].filter((v,i,a)=>!a.slice(0,i).some(x=>x.rate===v.rate&&x.mode===v.mode));
+  const segmentRow={startFrame:q.startFrame,endFrame:q.endFrame,photoNumber:q.photoNumber,attempts:[]};active.segmentChecks.push(segmentRow);
+  for(let ai=0;ai<rates.length;ai++){
+   if(cancelExport)throw Error('キャンセルしました');
+   const {rate,mode}=rates[ai],row={bitrate:rate,mode,outcome:'in-progress'};segmentRow.attempts.push(row);
+   const refFrames=new Map(),packets=[];let dc=null,firstMetadata=null,fault=null,encoder=null,decoder=null,localDraw=0,previousKey=null,previousRaw=null,lastKey=q.startFrame-10000,refMs=0,metricMs=0;
+   const start=performance.now();
+   try{
+    const cfg={codec:opts.codec,width:W,height:H,framerate:FPS,bitrate:rate,bitrateMode:mode,hardwareAcceleration:opts.hardwareAcceleration,latencyMode:'quality',contentHint:'detail',avc:{format:'avc'}};
+    row.configured=mpExportConfig(cfg);if(!(await VideoEncoder.isConfigSupported(cfg)).supported)throw Error('選択した圧縮設定は利用できません。');
+    encoder=new VideoEncoder({output:(chunk,metadata)=>{
+     if(fault)return;
+     try{
+      const p=EncodedPacket.fromEncodedChunk(chunk),f=Math.round(p.timestamp*FPS);
+      if(f!==q.startFrame+packets.length||f>=q.endFrame)throw Error('区間フレーム時刻が一致しません。');
+      if(metadata?.decoderConfig?.description){
+       const x=mpCodecFingerprint(metadata.decoderConfig);
+       if(!x||(dc&&x!==mpCodecFingerprint(dc))||(fingerprint&&x!==fingerprint))throw Error('区間のAVC設定が異なるため互換性を保証できません。');
+       if(!dc){dc=metadata.decoderConfig;firstMetadata=metadata}
+      }
+      if(!packets.length&&(!dc||p.type!=='key'||!mpAvcIdr(p.data,(mpAvcDescription(dc)[4]&3)+1)))throw Error('区間先頭の独立キーフレームが確認できません。');
+      packets.push(p);
+     }catch(e){fault=e}
+    },error:e=>{fault=e}});
+    encoder.configure(cfg);status(q,'動画を生成中',ai+1);
+    for(let f=q.startFrame;f<q.endFrame;f++){
+     if(cancelExport)throw Error('キャンセルしました');if(fault)throw fault;
+     const key=mpStaticKey(f,config,n,dur);
+     if(key===null||key!==previousKey){drawSelectedFrame(cx,f/FPS,snapshot,config);localDraw++;previousRaw=null}previousKey=key;
+     if(points.has(f)){
+      const t=performance.now();
+      if(!previousRaw){sc.drawImage(capture,0,0,270,480);previousRaw=sc.getImageData(0,0,270,480).data}
+      refFrames.set(f,previousRaw);refMs+=performance.now()-t;
+     }
+     while(encoder.encodeQueueSize>=4){if(fault)throw fault;if(cancelExport)throw Error('キャンセルしました');await new Promise(r=>setTimeout(r,3))}
+     const nonPhoto=q.photoNumber===null,soon=nonPhoto&&graphicKeys.some(k=>k>f&&k-f<=12);
+     const kf=f===q.startFrame||keyPlan.frames.has(f)||(nonPhoto&&graphicKeys.includes(f))||f-lastKey>=(nonPhoto?2:4)*FPS&&!soon;
+     const t0=Math.round(f*1e6/FPS),t1=Math.round((f+1)*1e6/FPS),vf=new VideoFrame(capture,{timestamp:t0,duration:t1-t0});
+     try{encoder.encode(vf,{keyFrame:kf})}finally{vf.close()}if(kf)lastKey=f;
+     submittedAll++;if(f%12===0){status(q,'動画を生成中',ai+1,f-q.startFrame);await new Promise(r=>setTimeout(r,0))}
+    }
+    await encoder.flush();encoder.close();encoder=null;if(fault)throw fault;
+    if(packets.length!==q.endFrame-q.startFrame||!dc)throw Error('区間フレーム数が一致しません。');
+    row.encodeMs=mpExportNum(performance.now()-start);row.drawnFrames=localDraw;row.referenceMs=mpExportNum(refMs);runtime.referenceMs+=refMs;runtime.encodeMs+=row.encodeMs;
+    row.bytes=packets.reduce((s,p)=>s+p.byteLength,0);
+    // Direct decode from the exact compressed packets that will be muxed. No repeat rendering,
+    // no seeking, no temporary MP4, native photo probes and reduced-size motion probes in one pass.
+    const dt=performance.now(),motions=[],photos=[],seams=[],seen=new Set(),scaleRechecks=[];let nativeCanvas=null;
+    status(q,'画質を確認中',ai+1);
+    decoder=new VideoDecoder({output:v=>{
+     try{
+      const f=Math.round(v.timestamp*FPS/1e6);
+      if(!refFrames.has(f))return;
+      if(seen.has(f))throw Error('確認時刻が重複しています。');seen.add(f);
+      if(v.displayWidth!==W||v.displayHeight!==H)throw Error('書き出し解像度が異なります。');
+      const t=performance.now(),a=refFrames.get(f);
+      sc.drawImage(v,0,0,270,480);let b=sc.getImageData(0,0,270,480).data,m=mpMotionMetrics(a,b,270,480);
+      if(mpScaleOnlySuspect(m)){
+       const first=m;
+       if(!nativeCanvas){nativeCanvas=document.createElement('canvas');nativeCanvas.width=W;nativeCanvas.height=H;}
+       nativeCanvas.getContext('2d',{alpha:false}).drawImage(v,0,0,W,H);
+       sc.drawImage(nativeCanvas,0,0,270,480);b=sc.getImageData(0,0,270,480).data;
+       m=mpMotionMetrics(a,b,270,480);
+       scaleRechecks.push({frame:f,initialPSNR:mpExportNum(first.psnr,3),normalizedPSNR:mpExportNum(m.psnr,3),passed:m.pass});
+      }
+      motions.push({frame:f,psnr:mpExportNum(m.psnr,3),flatTiles:m.flatTiles,badTiles:m.bad,severeTiles:m.severe,maxNoise:mpExportNum(m.maxNoise,3),maxShift:mpExportNum(m.maxShift,3),maxCluster:m.maxCluster,maxStrong:m.maxStrong,pass:m.pass});
+      if(seamSet.has(f)){let sum=0;for(let j=0;j<a.length;j+=4){const z=.2126*(a[j]-b[j])+.7152*(a[j+1]-b[j+1])+.0722*(a[j+2]-b[j+2]);sum+=z*z}const psnr=10*Math.log10(255*255/Math.max(.00001,sum/(270*480)));seams.push({frame:f,psnr:mpExportNum(psnr,3),passed:psnr>=24})}
+      const pp=photoMap.get(f);
+      if(pp){const metrics=mpMetrics(pp,v,scratch);photos.push({photo:pp.photo,frame:f,drawW:pp.drawW,drawH:pp.drawH,psnr:Math.min(...metrics.map(m=>m.psnr)),sharpness:Math.min(...metrics.map(m=>m.sharpness)),pass:mpPhotoVerdict(metrics),metrics})}
+      metricMs+=performance.now()-t;
+     }catch(e){fault=e}finally{v.close()}
+    },error:e=>{fault=e}});
+    decoder.configure({...dc,hardwareAcceleration:'no-preference'});
+    for(const p of packets){
+     if(cancelExport)throw Error('キャンセルしました');if(fault)throw fault;
+     while(decoder.decodeQueueSize>=8){if(fault)throw fault;if(cancelExport)throw Error('キャンセルしました');await new Promise(r=>setTimeout(r,2))}
+     decoder.decode(new EncodedVideoChunk({type:p.type,timestamp:Math.round(p.timestamp*1e6),duration:Math.round(p.duration*1e6),data:p.data}));
+    }
+    await decoder.flush();decoder.close();decoder=null;if(nativeCanvas)nativeCanvas.width=nativeCanvas.height=1;if(fault)throw fault;
+    if(seen.size!==refFrames.size)throw Error('全編の画質確認が完了しませんでした。');
+    row.verifyMs=mpExportNum(performance.now()-dt);row.metricMs=mpExportNum(metricMs);runtime.decodeMs+=row.verifyMs;runtime.metricMs+=metricMs;
+    row.scaleRechecks=scaleRechecks;row.motionCount=motions.length;row.motionMinPSNR=mpExportNum(Math.min(...motions.map(x=>x.psnr)),3);row.failedMotion=motions.filter(x=>!x.pass);row.failedPhotos=photos.filter(x=>!x.pass).map(x=>x.photo);row.failedSeams=seams.filter(x=>!x.passed);
+    if(row.failedMotion.length||row.failedPhotos.length||row.failedSeams.length){row.outcome='quality-rejected';continue}
+    row.outcome='passed';fingerprint=mpCodecFingerprint(dc);accepted={packets,metadata:firstMetadata};allPhoto.push(...photos);allMotion.push(...motions);allSeams.push(...seams);verified+=seen.size;retained+=packets.length;break;
+   }catch(e){row.outcome='error';row.errorClass=mpExportError(e);if(cancelExport)throw e}
+   finally{try{if(encoder&&encoder.state!=='closed')encoder.close()}catch{}try{if(decoder&&decoder.state!=='closed')decoder.close()}catch{}refFrames.clear();row.totalMs=mpExportNum(performance.now()-start)}
+  }
+  if(!accepted){active.retainedFramesBeforeFallback=retained;throw Error('区間の画質低下を解消できませんでした。')}
+  parts.push(accepted);
+ }
+ if(retained!==frames||verified!==points.size||allPhoto.length!==plan.length)throw Error('全編の画質確認が完了しませんでした。');
+ // One track, exact same avcC; independent IDR starts, original 30 fps timeline, no re-encode.
+ const target=new BufferTarget(),output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target}),source=new EncodedVideoPacketSource('avc');
+ showStatus('動画の最終調整と、場面切り替えの確認中…');$('progress').value=Math.max($('progress').value,.90);
+ const muxStart=performance.now();let count=0;
+ try{output.addVideoTrack(source,{frameRate:FPS});await output.start();
+  for(const part of parts)for(const p of part.packets){if(cancelExport)throw Error('キャンセルしました');if(Math.round(p.timestamp*FPS)!==count)throw Error('区間フレーム時刻が一致しません。');await source.add(p,count===0?part.metadata:undefined);count++}
+  await output.finalize();
+ }catch(e){try{if(output.state!=='finalized')await output.cancel()}catch{}throw e}
+ const blob=new Blob([target.buffer],{type:'video/mp4'});parts=[];
+ active.muxMs=mpExportNum(performance.now()-muxStart);active.framesSubmitted=submittedAll;active.acceptedFrames=retained;active.reencodedFrames=submittedAll-retained;active.plannedFrames=frames;
+ active.encodeMs=mpExportNum(runtime.encodeMs);active.verifyMs=mpExportNum(runtime.decodeMs);active.referenceMs=mpExportNum(runtime.referenceMs);active.metricMs=mpExportNum(runtime.metricMs);
+ active.motionCheck={passed:true,checkedFrames:verified,totalFrames:frames,failedFrames:0,minPSNR:Math.min(...allMotion.map(x=>x.psnr)),ms:active.verifyMs};
+ const report={pass:true,rows:allPhoto,decoder:'webcodecs'};mpExportRecord(report);
+ // Actual assembled MP4 is independently decoded at every splice to validate muxing.
+ const boundary=await mpAdaptiveFinalSeams(blob,capture,snapshot,config,segments);
+ active.boundaryCheck=boundary;if(!boundary.passed)throw Error('結合後の画質低下を確認しました。');
+ small.width=small.height=scratch.width=scratch.height=1;
+ return {blob,frames,packetCount:count,adaptiveVerified:true,report,encodeMs:performance.now()-totalStart};
+}
+async function mpAdaptiveFinalSeams(blob,capture,snapshot,config,segments){
+ const {Input,BlobSource,MP4,CanvasSink}=Mediabunny,t=performance.now(),input=new Input({source:new BlobSource(blob),formats:[MP4]});
+ const frames=Math.round(selectedDuration(snapshot.length,config)*FPS),points=[...new Set(segments.slice(1).flatMap(q=>[q.startFrame-1,q.startFrame,q.startFrame+1]))].filter(x=>x>=0&&x<frames).sort((a,b)=>a-b);
+ const c=document.createElement('canvas');c.width=270;c.height=480;const cc=c.getContext('2d',{alpha:false,willReadFrequently:true}),cx=capture.getContext('2d',{alpha:false});let i=0,rows=[];
+ try{
+  const tr=await input.getPrimaryVideoTrack();if(!tr||await tr.getDisplayWidth()!==W||await tr.getDisplayHeight()!==H)throw Error('書き出し解像度が異なります。');
+  const sink=new CanvasSink(tr,{width:270,height:480,fit:'fill',poolSize:1,decoderOptions:{hardwareAcceleration:'no-preference'}});
+  for await(const v of sink.canvasesAtTimestamps(points.map(f=>f/FPS+.008))){
+   if(cancelExport)throw Error('キャンセルしました');
+   const f=points[i++];if(!v||Math.abs(v.timestamp-f/FPS)>.010)throw Error('確認時刻が一致しません。');
+   drawSelectedFrame(cx,f/FPS,snapshot,config);cc.drawImage(capture,0,0,270,480);const a=cc.getImageData(0,0,270,480).data;
+   cc.drawImage(v.canvas,0,0,270,480);const b=cc.getImageData(0,0,270,480).data;
+   let sum=0;for(let j=0;j<a.length;j+=4){const z=.2126*(a[j]-b[j])+.7152*(a[j+1]-b[j+1])+.0722*(a[j+2]-b[j+2]);sum+=z*z}const psnr=10*Math.log10(255*255/Math.max(.00001,sum/(270*480)));rows.push({frame:f,psnr:mpExportNum(psnr,3),passed:psnr>=24});
+  }
+  return {passed:i===points.length&&rows.every(x=>x.passed),count:i,rows,ms:mpExportNum(performance.now()-t)};
+ }finally{input.dispose();c.width=c.height=1}
+}
+
+async function mpEncodeAttempt(capture,snapshot,config,plan,opts,onProgress){
+ if(opts.adaptive)return mpEncodeAdaptive(capture,snapshot,config,plan,opts,onProgress);
+ if(opts.resetSegments)return mpEncodeReset(capture,snapshot,config,plan,opts,onProgress);
+ const {Output,Mp4OutputFormat,BufferTarget,CanvasSource,Quality}=Mediabunny;
+ let target=new BufferTarget(),output=new Output({format:new Mp4OutputFormat({fastStart:'in-memory'}),target});
+ const cx=capture.getContext('2d',{alpha:false}),frames=Math.round(selectedDuration(snapshot.length,config)*FPS);
+ // Retain the original 2-second cadence, adding one keyframe just as each photograph
+ // is fully displayed. With no explicit false flag the library's normal cadence remains.
+ const keyPlan=mpKeyPlan(config,snapshot.length,plan,opts.keyStrategy||'original'),keys=keyPlan.frames,packets=[];
+ const rate=opts.quantizer!=null?{quality:new Quality({quantizer:opts.quantizer})}:{bitrate:opts.bitrate,bitrateMode:opts.mode||'variable'};
+ let actualConfig=null,keyCount=0,packetCount=0,drawn=0,previousKey=null;const encodeStart=performance.now(),dur=selectedDuration(snapshot.length,config);
+ let drawMs=0,submitMs=0,finalizeMs=0,submitted=0;const active=mpExportAttempt;
+ try{
+  const source=new CanvasSource(capture,{codec:'avc',...rate,fullCodecString:opts.codec,keyFrameInterval:opts.keyInterval||2,latencyMode:'quality',hardwareAcceleration:opts.hardwareAcceleration,contentHint:'detail',
+    onEncoderConfig:c=>{actualConfig={codec:c.codec,width:c.width,height:c.height,bitrate:c.bitrate,bitrateMode:c.bitrateMode,hardwareAcceleration:c.hardwareAcceleration,framerate:c.framerate,latencyMode:c.latencyMode,contentHint:c.contentHint};if(active)active.libraryConfig=mpExportConfig(actualConfig)},
+    onEncodedPacket:p=>{packetCount++;if(p.type==='key')keyCount++;if(Number.isFinite(p.timestamp))packets.push({frame:Math.round(p.timestamp*FPS),key:p.type==='key',bytes:mpExportNum(p.byteLength,0)})}
+  });
+  output.addVideoTrack(source,{frameRate:FPS});await output.start();if(active)active.setupMs=mpExportNum(performance.now()-encodeStart);
+  for(let f=0;f<frames;f++){
+   if(cancelExport)throw Error('キャンセルしました');
+   const key=mpStaticKey(f,config,snapshot.length,dur);
+   if(key===null||key!==previousKey){const t=performance.now();drawSelectedFrame(cx,f/FPS,snapshot,config);drawMs+=performance.now()-t;drawn++}
+   previousKey=key;
+   const t=performance.now();await source.add(f/FPS,1/FPS,keys.has(f)?{keyFrame:true}:undefined);submitMs+=performance.now()-t;submitted++;
+   if(f%12===0){onProgress(f,frames);await new Promise(r=>setTimeout(r,0))}
+  }
+  const finalizeStart=performance.now();await output.finalize();finalizeMs=performance.now()-finalizeStart;
+  if(packetCount!==frames||packets.length!==frames||packets.map(p=>p.frame).sort((a,b)=>a-b).some((frame,i)=>frame!==i))throw Error('フレーム数または時刻が一致しません。');
+  return {blob:new Blob([target.buffer],{type:'video/mp4'}),frames,actualConfig,keyCount,packetCount,drawn,encodeMs:performance.now()-encodeStart};
+ }catch(e){try{if(output.state!=='finalized')await output.cancel()}catch{}throw e}
+ finally{if(active){active.packetSummary=mpPacketSummary(packets,keyPlan,plan);Object.assign(active,{encodeMs:mpExportNum(performance.now()-encodeStart),drawMs:mpExportNum(drawMs),submitMs:mpExportNum(submitMs),finalizeMs:mpExportNum(finalizeMs),framesSubmitted:submitted,encodedPacketCount:packetCount,drawnFrames:drawn,keyframes:keyCount,plannedFrames:frames})}}
+}
+// If WebCodecs decoding is unavailable, try the browser's ordinary local MP4 playback decoder.
+// This is a fallback only for unavailable decoding, never for a failed quality score.
+async function mpVerifyViaVideo(blob,plan,onProgress){
+ const video=document.createElement('video');video.muted=true;video.playsInline=true;video.preload='auto';
+ const url=URL.createObjectURL(blob),can=document.createElement('canvas'),scratch=document.createElement('canvas');
+ can.width=W;can.height=H;const vc=can.getContext('2d',{alpha:false});
+ const wait=(event,action)=>new Promise((resolve,reject)=>{
+   let timer;const cleanup=()=>{clearTimeout(timer);video.removeEventListener(event,on);video.removeEventListener('error',err)};
+   const on=()=>{cleanup();resolve()},err=()=>{cleanup();reject(Error('MP4の再生確認ができませんでした。'))};
+   video.addEventListener(event,on,{once:true});video.addEventListener('error',err,{once:true});
+   timer=setTimeout(()=>{cleanup();reject(Error('MP4の再生確認がタイムアウトしました。'))},10000);
+   try{action()}catch(e){cleanup();reject(e)}
+ });
+ let rows=[];
+ try{
+  await wait('loadeddata',()=>{video.src=url;video.load()});
+  if(video.videoWidth!==W||video.videoHeight!==H)throw Error('書き出し解像度が異なります。');
+  for(let i=0;i<plan.length;i++){
+   if(cancelExport)throw Error('キャンセルしました');
+   const p=plan[i],t=p.frame/FPS+.008;
+   if(Math.abs(video.currentTime-t)>.002)await wait('seeked',()=>{video.currentTime=t});
+   if(video.readyState<2||Math.abs(video.currentTime-t)>.04)throw Error('映像の確認時刻が一致しません。');
+   vc.drawImage(video,0,0,W,H);const metrics=mpMetrics(p,can,scratch);
+   rows.push({photo:p.photo,frame:p.frame,drawW:p.drawW,drawH:p.drawH,psnr:Math.min(...metrics.map(m=>m.psnr)),sharpness:Math.min(...metrics.map(m=>m.sharpness)),pass:mpPhotoVerdict(metrics),metrics});
+   onProgress(i+1,plan.length)
+  }
+  return {pass:rows.every(r=>r.pass),rows,width:W,height:H,decoder:'video-element'};
+ }finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);can.width=can.height=scratch.width=scratch.height=1}
+}
+async function mpCheckOutput(blob,plan,onProgress){
+ const active=mpExportAttempt,t=performance.now();
+ try{let r=await mpVerifyBlob(blob,plan,onProgress);r.decoder='webcodecs';return r}
+ catch(e){
+  if(active)active.webCodecsDecodeFailure=mpExportError(e);
+  if(cancelExport)throw e;
+  const fallback=performance.now();
+  try{return await mpVerifyViaVideo(blob,plan,onProgress)}
+  finally{if(active)active.videoElementVerifyMs=mpExportNum(performance.now()-fallback)}
+ }finally{if(active)active.verifyMs=mpExportNum(performance.now()-t)}
+
+}
+let mpIOSDownloadURL=null;
+function mpClearIOSDownload(){
+ if(mpIOSDownloadURL){URL.revokeObjectURL(mpIOSDownloadURL);mpIOSDownloadURL=null}
+}
+function mpIsAppleMobile(){
+ return /iPhone|iPad|iPod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+}
+async function encodeMp4(download=true){
+ if(exporting||photos.length<2)return;
+ pause();mpClearIOSDownload();mpLastExportCheck=null;mpExportAttempt=null;
+ if(typeof VideoEncoder==='undefined'||typeof VideoDecoder==='undefined'||typeof VideoFrame==='undefined'||typeof EncodedVideoChunk==='undefined'||typeof Mediabunny==='undefined'){
+  mpLastExportCheck={passed:false,attempts:[],outcome:'unsupported-setting'};
+  showStatus('このブラウザーではMP4を書き出せません。iPhone・iPadでは最新版のSafariで開いてください。それでも利用できない場合はPCの最新版Chrome・Edgeをお試しください。',true);return;
+ }
+ cancelExport=false;lock(true);const overallStart=performance.now();
+ const progress=$('progress');progress.hidden=false;progress.value=0;$('exportBtn').textContent='書き出し中…';
+ showStatus('写真と端末の書き出し設定を確認中…');
+ let result,capture;const history=[];
+ mpLastExportCheck={attempts:history,passed:false,outcome:'in-progress'};
+ try{
+  await allFontReady;
+  const snapshot=photos.slice(),config={...settings};
+  await Promise.all(snapshot.map(p=>p.image instanceof HTMLImageElement&&p.image.decode?p.image.decode().catch(()=>{}):Promise.resolve()));
+  if(cancelExport)throw Error('キャンセルしました');
+  const candidates=await mpEncoderCandidates();
+  if(cancelExport)throw Error('キャンセルしました');
+  if(!candidates.length){mpLastExportCheck.outcome='unsupported-setting';throw Error('この端末ではMP4の書き出しに対応する設定が見つかりませんでした。最新版のブラウザーで開くか、PCのChrome・Edgeをお試しください。')}
+  capture=document.createElement('canvas');capture.width=W;capture.height=H;
+  const prepStart=performance.now(),plan=mpProbePlan(capture,snapshot,config);
+  Object.assign(mpLastExportCheck,{photos:snapshot.length,probes:plan.length,prepMs:mpExportNum(performance.now()-prepStart),candidateSettings:candidates.map(mpExportSetting)});
+  for(let i=0;i<candidates.length;i++){
+   if(cancelExport)throw Error('キャンセルしました');
+   const opts=candidates[i],attempt={attempt:i+1,requested:mpExportSetting(opts),outcome:'in-progress'};history.push(attempt);mpExportAttempt=attempt;
+   let built=null,report,phase='encode';
+   const retry=i>0,tag=retry?'再生成（'+(i+1)+'回目）':'';
+   if(retry){
+    progress.removeAttribute('value'); // the original progress never jumps back to 0
+    showStatus((history[i-1].outcome==='quality-rejected'||history[i-1].outcome==='splice-rejected'||history[i-1].outcome==='motion-rejected'?'画質を保つため、別の設定で再生成します。':'この端末に合う設定へ切り替え、再生成します。')+'（'+(i+1)+'回目）');
+   }
+   try{
+    built=await mpEncodeAttempt(capture,snapshot,config,plan,opts,(f,n)=>{
+     const pct=Math.min(99,Math.floor(100*f/n));
+     if(!retry)progress.value=Math.max(progress.value,.03+.68*f/n);
+     showStatus(retry?tag+'：動画を生成中（'+pct+'%）':'動画を生成中…（'+pct+'%）');
+    });
+    if(cancelExport)throw Error('キャンセルしました');
+    phase='verify';Object.assign(attempt,{bytes:built.blob.size,frames:built.frames,packetCount:built.packetCount});
+    if(built.adaptiveVerified){report=built.report;attempt.outcome='passed'}else{
+    if(!retry)progress.value=.74;
+    showStatus((retry?tag+'：':'')+'写真の画質を確認中…');
+    // All attempts, including fallback encoders, use the unchanged original photo verifier.
+    report=await mpCheckOutput(built.blob,plan,(n,total)=>{
+     if(!retry)progress.value=Math.max(progress.value,.74+.12*n/total);
+     showStatus((retry?tag+'：':'')+'写真の画質を確認中（'+n+'/'+total+'箇所）');
+    });
+    if(cancelExport)throw Error('キャンセルしました');
+    mpExportRecord(report);
+    if(report.pass&&opts.resetSegments){
+     phase='seams';if(!retry)progress.value=.87;showStatus((retry?tag+'：':'')+'最後に場面の切り替わりを確認中…');
+     const seams=await mpResetBoundaryCheck(built.blob,capture,snapshot,config,opts,(n,total)=>{
+      if(!retry)progress.value=Math.max(progress.value,.87+.04*n/total);
+      showStatus((retry?tag+'：':'')+'最後に場面の切り替わりを確認中（'+n+'/'+total+'箇所）');
+     });
+     if(cancelExport)throw Error('キャンセルしました');
+     attempt.boundaryCheck=seams;
+     if(!seams.passed){attempt.outcome='splice-rejected';report.pass=false}
+    }
+    if(report.pass){
+     phase='motion-quality';if(!retry)progress.value=.92;
+     showStatus((retry?tag+'：':'')+'動画全編の画質を確認中…');
+     const motionCheck=await mpFullMotionCheck(built.blob,capture,snapshot,config,(n,total)=>{
+      if(!retry)progress.value=Math.max(progress.value,.92+.07*n/total);
+      showStatus((retry?tag+'：':'')+'動画全編の画質を確認中（'+Math.floor(100*n/total)+'%）');
+     });
+     attempt.motionCheck=motionCheck;
+     if(!motionCheck.passed){attempt.outcome='motion-rejected';report.pass=false}
+    }
+    }
+    if(report.pass){
+     // The sole save path, reached only after complete verification.
+     if(cancelExport)throw Error('キャンセルしました');
+     result=built.blob;attempt.outcome='passed';mpLastExportCheck.passed=true;mpLastExportCheck.outcome='passed';mpLastExportCheck.selected=mpExportSetting(opts);mpLastExportCheck.size=result.size;mpLastExportCheck.result={pass:true,photos:snapshot.length,decoder:report.decoder};mpLastExportCheck.bytes=result.size;
+     break;
+    }
+   }catch(e){
+    attempt.outcome=cancelExport?'cancelled':(String(e?.message||'').includes('画質低下')?'quality-rejected':'error');attempt.errorPhase=phase;attempt.errorClass=mpExportError(e);
+    if(cancelExport)throw e;
+   }finally{built=null;report=null;mpExportAttempt=null}
+  }
+  if(!result){
+   const rejected=history.some(x=>x.outcome==='quality-rejected'||x.outcome==='splice-rejected'||x.outcome==='motion-rejected');
+   mpLastExportCheck.outcome=rejected?'quality-rejected':'failed';
+   throw Error(rejected?'動画全編の画質を十分に確保できなかったため、動画を保存しませんでした。PCのChrome・Edgeなど、別のブラウザー・端末でお試しください。':'この端末では安全に動画を書き出せませんでした。最新版のブラウザーで開くか、PCのChrome・Edgeをお試しください。');
+  }
+  // Save errors must not repeat the expensive encoding sequence.
+  if(download&&mpIsAppleMobile()){
+   // A real tap avoids relying on a delayed, synthetic download click in iOS browsers.
+   mpIOSDownloadURL=URL.createObjectURL(result);
+   const link=document.createElement('a');
+   link.href=mpIOSDownloadURL;link.download=config.year+'_newyear_'+config.design.toLowerCase()+'.mp4';
+   link.textContent='MP4を保存する';link.style.cssText='display:block;margin:10px 0 4px;padding:14px;text-align:center;border-radius:9px;background:var(--green);color:white;font-weight:700;text-decoration:none';
+   progress.value=1;
+   showStatus('動画の生成・画質確認完了：'+(result.size/1048576).toFixed(1)+' MB。下のボタンを押して保存してください。');
+   $('status').append(link);
+  }else{
+   if(download){
+    const url=URL.createObjectURL(result),a=document.createElement('a');a.href=url;a.download=config.year+'_newyear_'+config.design.toLowerCase()+'.mp4';
+    try{a.click()}catch{URL.revokeObjectURL(url);mpLastExportCheck.outcome='save-error';throw Error('動画の画質確認は完了しましたが、端末に保存できませんでした。ブラウザーのダウンロード設定を確認してください。')}
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+   }
+   progress.value=1;
+   showStatus('書き出し完了：'+(result.size/1048576).toFixed(1)+' MB（1080×1920／30fps）／全'+snapshot.length+'枚の写真と動画全編の画質を確認済み');
+  }
+ }catch(e){
+  if(cancelExport){mpLastExportCheck.outcome='cancelled';showStatus('書き出しを中止しました。')}
+  else{
+   if(mpLastExportCheck.outcome==='in-progress'){mpLastExportCheck.outcome='failed';showStatus('動画を安全に書き出せませんでした。最新版のブラウザーで開くか、PCのChrome・Edgeをお試しください。',true)}
+   else showStatus(e.message,true);
+  }
+ }finally{
+  mpLastExportCheck.totalMs=mpExportNum(performance.now()-overallStart);mpExportAttempt=null;
+  if(capture)capture.width=capture.height=1;progress.hidden=true;$('exportBtn').textContent='MP4を書き出す';lock(false);
+ }
  return result;
 }
+
 $('exportBtn').onclick=()=>encodeMp4(true);$('cancel').onclick=()=>{cancelExport=true;showStatus('キャンセル中…')};
-window.motion={seek:s=>{pause();renderAt(s)},frame:(n,fps=30)=>{pause();renderAt(n/fps)},play,pause,get duration(){return duration()},get count(){return photos.length},get settings(){return {...settings}},setDesign,renderAt,loadFiles:importFiles,exportMP4:encodeMp4,
+window.motion={seek:s=>{pause();renderAt(s)},frame:(n,fps=30)=>{pause();renderAt(n/fps)},play,pause,get duration(){return duration()},get count(){return photos.length},get settings(){return {...settings}},get lastExportCheck(){return mpLastExportCheck},setDesign,renderAt,loadFiles:importFiles,exportMP4:encodeMp4,
  // Test method receives local/data URLs; not exposed as a public control.
  async setTestImages(items){pause();photos=await Promise.all(items.map((p,i)=>makePhoto(p.src,p.name||String(i+1))));changed()}
 };
